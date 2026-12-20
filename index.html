@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#030304">
+<meta name="description" content="Живые ASCII-обои: анимированные символьные поля, цветовые палитры и реакция на курсор. Работают прямо в браузере, без зависимостей.">
+<title>ASCII / LIVE — живые ASCII-обои</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="is-intro">
+
+  <!-- ══ само полотно обоев ══ -->
+  <canvas id="wall" aria-hidden="true"></canvas>
+  <div class="fx fx--vignette" aria-hidden="true"></div>
+  <div class="fx fx--grain" aria-hidden="true"></div>
+  <div class="fx fx--scan" aria-hidden="true"></div>
+
+  <!-- ══ минимальный монохромный знак в углу ══ -->
+  <header class="brand ui" aria-label="ASCII">
+    <span class="brand__mark" aria-hidden="true">▌</span>
+    <span class="brand__name">ASCII</span>
+  </header>
+
+  <!-- ══ первый экран ══ -->
+  <section class="intro ui" id="intro" aria-label="Живые ASCII-обои">
+    <h1 class="intro__title">ЖИВЫЕ<br><em>ASCII</em> ОБОИ</h1>
+  </section>
+
+  <!-- ══ панель управления ══ -->
+  <aside class="panel ui" id="panel" aria-label="Настройки обоев">
+    <div class="panel__head">
+      <div>
+        <h2 class="panel__title">Настроить обои</h2>
+      </div>
+      <div class="head-tools">
+        <button class="icon-btn" id="btnHelp" type="button" title="Горячие клавиши (?)" aria-label="Горячие клавиши">?</button>
+        <button class="icon-btn" id="btnUndo" type="button" title="Отменить (Ctrl+Z)" aria-label="Отменить">↶</button>
+        <button class="icon-btn" id="btnRedo" type="button" title="Вернуть (Ctrl+Shift+Z)" aria-label="Вернуть">↷</button>
+        <button class="icon-btn" id="btnReset" type="button" title="Сбросить вид к исходному" aria-label="Сбросить вид">⟲</button>
+        <button class="icon-btn" id="panelClose" type="button" title="Свернуть панель" aria-label="Свернуть панель">×</button>
+      </div>
+    </div>
+
+    <div class="panel__body">
+
+      <!-- 0. мои обои -->
+      <section class="group group--shelf">
+        <div class="group__head">
+          <h3>Мои обои</h3>
+          <button class="mini-btn mini-btn--add" id="btnAddSlot" type="button" title="Сохранить вид" aria-label="Сохранить вид">+</button>
+        </div>
+        <form class="slot-form" id="slotForm" hidden>
+          <input type="text" id="slotName" maxlength="28" placeholder="Название вида" autocomplete="off" aria-label="Название вида">
+          <button class="mini-btn mini-btn--solid" type="submit">Сохранить</button>
+          <button class="mini-btn" id="slotCancel" type="button" aria-label="Отмена">×</button>
+        </form>
+        <div class="slots" id="slotList"></div>
+      </section>
+
+      <!-- 1. выбор обоев -->
+      <section class="group">
+        <div class="group__head">
+          <h3>Обои</h3>
+          <div class="group__tools">
+            <button class="fav-filter" id="favFilter" type="button" title="Показать только избранное" aria-pressed="false">★ <span id="favCount">0</span></button>
+          </div>
+        </div>
+        <div class="presets" id="presetGrid"></div>
+        <div class="recents" id="recents" hidden>
+          <span class="recents__label">недавние</span>
+          <div class="recents__chips" id="recentChips"></div>
+        </div>
+      </section>
+
+      <!-- 2. цвет -->
+      <section class="group">
+        <div class="group__head"><h3>Цвет</h3></div>
+        <div class="palettes" id="paletteRow"></div>
+        <label class="color-row" for="accentColor">
+          <span class="color-row__swatch" id="accentSwatch"></span>
+          <span class="color-row__text">Свой акцент</span>
+          <input type="color" id="accentColor" value="#7de3c3" aria-label="Свой цвет акцента">
+          <span class="color-row__hex" id="accentHex">#7DE3C3</span>
+        </label>
+      </section>
+
+      <!-- 3. движение -->
+      <section class="group">
+        <div class="group__head"><h3>Движение</h3></div>
+
+        <label class="slider" for="density">
+          <span class="slider__label">Крупность знаков</span><output id="densityVal">11 px</output>
+          <input type="range" id="density" min="7" max="22" step="1" value="11">
+          <small class="slider__hint">Размер одного символа. Меньше px — мельче и плотнее сетка.</small>
+        </label>
+        <label class="slider" for="speed">
+          <span class="slider__label">Скорость</span><output id="speedVal">1.0×</output>
+          <input type="range" id="speed" min="0" max="3" step="0.05" value="1">
+          <small class="slider__hint">0 — стоп, 1 — обычный темп, 3 — втрое быстрее.</small>
+        </label>
+        <label class="slider" for="contrast">
+          <span class="slider__label">Контраст</span><output id="contrastVal">1.00</output>
+          <input type="range" id="contrast" min="0.4" max="2.2" step="0.05" value="1">
+          <small class="slider__hint">Насколько резко вспыхивают яркие участки поля.</small>
+        </label>
+        <label class="slider" for="glow">
+          <span class="slider__label">Свечение</span><output id="glowVal">35%</output>
+          <input type="range" id="glow" min="0" max="1.4" step="0.05" value="0.35">
+          <small class="slider__hint">Мягкий ореол вокруг знаков. 0 — совсем без свечения.</small>
+        </label>
+        <label class="slider" for="grain">
+          <span class="slider__label">Дрожь знаков</span><output id="grainVal">12%</output>
+          <input type="range" id="grain" min="0" max="0.6" step="0.02" value="0.12">
+          <small class="slider__hint">Как часто символы меняются и подрагивают.</small>
+        </label>
+      </section>
+
+      <!-- 4. курсор -->
+      <section class="group">
+        <div class="group__head"><h3>Реакция на курсор</h3></div>
+        <div class="seg" id="mouseModes" role="group" aria-label="Реакция на курсор">
+          <button type="button" data-mode="glow" class="is-on">Свечение</button>
+          <button type="button" data-mode="ripple">Волна</button>
+          <button type="button" data-mode="void">Пустота</button>
+          <button type="button" data-mode="off">Выкл</button>
+        </div>
+      </section>
+
+      <!-- 5. своё медиа -->
+      <section class="group">
+        <div class="group__head"><h3>Своё фото / видео</h3></div>
+        <button class="drop" id="mediaDrop" type="button">
+          <span class="drop__icon" aria-hidden="true">↥</span>
+          <span class="drop__text" id="mediaStatus">Перетащите файл сюда или нажмите</span>
+          <span class="drop__hint">PNG · JPG · GIF · MP4 · WebM</span>
+        </button>
+        <input type="file" id="mediaInput" accept="image/*,video/*" hidden>
+        <div class="media-actions" id="mediaActions" hidden>
+          <label class="check"><input type="checkbox" id="originalColors"><span>Цвета оригинала</span></label>
+          <button class="text-btn" id="mediaClear" type="button">Убрать файл</button>
+        </div>
+      </section>
+
+      <!-- 6. действия -->
+      <section class="group group--actions">
+        <div class="actions">
+          <button class="btn" id="btnPause" type="button" title="Пауза / продолжить (пробел)"><span>⏸</span> Пауза</button>
+          <button class="btn" id="btnRandom" type="button" title="Случайные обои (R)"><span>🎲</span> Случайно</button>
+          <button class="btn" id="btnFullscreen" type="button" title="На весь экран (F)"><span>⛶</span> Экран</button>
+          <button class="btn" id="btnSave" type="button" title="Сохранить кадр в PNG (S)"><span>↓</span> PNG</button>
+          <button class="btn" id="btnGif" type="button" title="Записать 3 секунды в GIF (G)"><span>●</span> GIF</button>
+          <button class="btn" id="btnShare" type="button" title="Скопировать ссылку на этот вид"><span>⧉</span> Ссылка</button>
+        </div>
+        <button class="cinema-btn" id="btnCinema" type="button">Режим обоев — убрать весь интерфейс <kbd>H</kbd></button>
+      </section>
+
+    </div>
+  </aside>
+
+  <!-- ══ кнопка возврата панели ══ -->
+  <button class="panel-open ui" id="panelOpen" type="button" hidden aria-label="Открыть настройки">
+    <span aria-hidden="true">☰</span> Настроить
+  </button>
+
+  <!-- ══ шпаргалка по клавишам ══ -->
+  <div class="sheet" id="shortcuts" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet__card">
+      <div class="sheet__head">
+        <h2 id="sheetTitle">Горячие клавиши</h2>
+        <button class="icon-btn" id="sheetClose" type="button" aria-label="Закрыть">×</button>
+      </div>
+      <div class="sheet__rows" id="shortcutRows"></div>
+      <p class="sheet__foot">Любое изменение вида можно отменить: <kbd>Ctrl</kbd>+<kbd>Z</kbd>, вернуть: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>.</p>
+    </div>
+  </div>
+
+  <!-- ══ ссылка, если браузер запретил копировать ══ -->
+  <div class="sheet" id="shareSheet" hidden role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+    <div class="sheet__card">
+      <div class="sheet__head">
+        <h2 id="shareTitle">Ссылка на этот вид</h2>
+        <button class="icon-btn" id="shareClose" type="button" aria-label="Закрыть">×</button>
+      </div>
+      <p class="sheet__foot" style="margin:0 0 10px">Браузер не дал скопировать автоматически — ссылка уже выделена, нажмите Ctrl+C.</p>
+      <input type="text" id="shareUrl" class="share-url" readonly aria-label="Ссылка на вид">
+    </div>
+  </div>
+
+  <!-- ══ нижняя строка: что сейчас играет ══ -->
+  <div class="hud ui" id="hud">
+    <button class="hud__nav" id="prevPreset" type="button" title="Предыдущее поле (←)" aria-label="Предыдущие обои">‹</button>
+    <div class="hud__now">
+      <span class="hud__index" id="nowIndex">01</span>
+      <span class="hud__text"><strong id="nowName">Тьма</strong><small id="nowDesc">Чёрное дышащее поле</small></span>
+    </div>
+    <button class="hud__nav" id="nextPreset" type="button" title="Следующее поле (→)" aria-label="Следующие обои">›</button>
+    <span class="hud__sep" aria-hidden="true"></span>
+    <span class="hud__fps" id="fps">— fps</span>
+    <span class="hud__saved" id="saved">сохранено</span>
+  </div>
+
+  <p class="hint ui" id="hint">? — клавиши · Ctrl+Z — отменить · H — чистый экран · G — записать GIF</p>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/ascii-engine.js"></script>
+  <script src="js/presets.js"></script>
+  <script src="js/media-ascii.js"></script>
+  <script src="js/gif-encoder.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
