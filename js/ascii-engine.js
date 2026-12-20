@@ -140,45 +140,78 @@
   }
 
   /* ── атлас глифов ─────────────────────────────────────────
-     Каждый символ × каждая ступень цвета рендерится ОДИН раз.
+     Все символы × все ступени цвета упакованы в ОДИН offscreen-атлас.
      Кадр из 10 000 знаков собирается из drawImage, а не fillText. */
   const FONT = '"Cascadia Mono","JetBrains Mono",Consolas,"Courier New",monospace';
 
   function makeGlyphTiles(o) {
     const cellW = o.cellW, cellH = o.cellH, dpr = o.dpr, glow = o.glow || 0;
     const charset = o.charset, palette = o.palette;
-    const pad = Math.max(2, Math.ceil(cellH * 0.62 * glow) + 2);
+    const pad = Math.min(28, Math.max(2, Math.ceil(cellH * 0.62 * glow) + 2));
     const tileW = cellW + pad * 2, tileH = cellH + pad * 2;
     const fontSize = Math.max(5, Math.min(cellH * 0.9, (cellW / 0.6) * 1.02));
-    const tiles = [];
+    const tilePxW = Math.max(1, Math.ceil(tileW * dpr));
+    const tilePxH = Math.max(1, Math.ceil(tileH * dpr));
+    const atlas = document.createElement('canvas');
+    atlas.width = Math.max(1, charset.length * tilePxW);
+    atlas.height = Math.max(1, palette.length * tilePxH);
+    const g = atlas.getContext('2d');
+    g.font = fontSize + 'px ' + FONT;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
 
-    for (let ci = 0; ci < charset.length; ci++) {
-      const row = [];
-      for (let l = 0; l < palette.length; l++) {
-        const c = document.createElement('canvas');
-        c.width = Math.max(1, Math.ceil(tileW * dpr));
-        c.height = Math.max(1, Math.ceil(tileH * dpr));
-        const g = c.getContext('2d');
+    for (let l = 0; l < palette.length; l++) {
+      const col = palette[l];
+      const hasGlow = glow > 0 && l > palette.length * 0.42;
+      const blur = hasGlow ? Math.min(24, cellH * 0.8 * glow * (0.35 + l / palette.length)) : 0;
+      for (let ci = 0; ci < charset.length; ci++) {
+        const ox = ci * tilePxW, oy = l * tilePxH;
+        g.save();
+        g.beginPath();
+        g.rect(ox, oy, tilePxW, tilePxH);
+        g.clip();
+        g.translate(ox, oy);
         g.scale(dpr, dpr);
-        g.font = fontSize + 'px ' + FONT;
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        g.fillStyle = palette[l];
-        if (glow > 0 && l > palette.length * 0.42) {
-          g.shadowColor = palette[l];
-          g.shadowBlur = cellH * 0.8 * glow * (0.35 + l / palette.length);
+        g.fillStyle = col;
+        if (hasGlow) {
+          g.shadowColor = col;
+          g.shadowBlur = blur;
         }
         g.fillText(charset[ci], tileW / 2, tileH / 2 + cellH * 0.02);
-        row.push(c);
+        g.restore();
       }
-      tiles.push(row);
     }
-    return { tiles, pad, tileW, tileH, fontSize };
+    return { atlas, pad, tileW, tileH, tilePxW, tilePxH, fontSize };
+  }
+
+  /* ── запекание оптических эффектов в PNG/GIF/WebM ───────── */
+  function drawEffects(ctx, w, h) {
+    ctx.save();
+    const grad = ctx.createRadialGradient(
+      w * 0.5, h * 0.48, Math.min(w, h) * 0.25,
+      w * 0.5, h * 0.48, Math.max(w, h) * 0.72
+    );
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(0.7, 'rgba(0,0,0,0.28)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.68)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.06)';
+    const step = Math.max(3, Math.round(3 * Math.max(1, h / 1080)));
+    const bar = Math.max(1, Math.round(step / 3));
+    for (let y = step - bar; y < h; y += step) ctx.fillRect(0, y, w, bar);
+    ctx.restore();
   }
 
   /* ── движок ─────────────────────────────────────────────── */
   const DEFAULT_PARAMS = { density: 11, speed: 1, contrast: 1, glow: 0.35, grain: 0.12, originalColors: false };
   const MAX_CELLS = 16000;
+
+  function activeCharsetOf(preset, params) {
+    if (!preset) return '  .:-=+*#%@';
+    return typeof preset.getCharset === 'function' ? preset.getCharset(params) : preset.charset;
+  }
 
   class AsciiEngine {
     constructor(canvas) {
@@ -188,6 +221,10 @@
       this.params = Object.assign({}, DEFAULT_PARAMS);
       this.paletteMode = 'author';
       this.accent = '#7de3c3';
+      this.mediaFit = 'contain';
+      this.mediaInvert = false;
+      this.mediaCharset = 'classic';
+      this.viewInsetRight = 0;
       this.noise = makeNoise(20261127);
       this.preset = null;
       this.state = null;
@@ -199,32 +236,70 @@
       this._frames = 0;
       this._fpsTime = 0;
       this._raf = null;
-      this._directFont = -1;
+      this._gammaKey = -1;
+      this._gammaLut = new Float32Array(256);
+      this._charsetKey = '';
       this.onFrame = null;
+      this.onTick = null;
       this._loop = this._loop.bind(this);
       this.resize();
+    }
+
+    _ensureGammaLut(gamma) {
+      if (this._gammaKey === gamma) return this._gammaLut;
+      const lut = this._gammaLut;
+      for (let i = 0; i < 256; i++) lut[i] = Math.pow(i / 255, gamma);
+      this._gammaKey = gamma;
+      return lut;
+    }
+
+    _computeGrid(w, h, density) {
+      let cellW = density;
+      let cellH = Math.max(6, Math.round(density * 1.55));
+      let cols = Math.ceil(w / cellW);
+      let rows = Math.ceil(h / cellH);
+      if (cols * rows > MAX_CELLS) {
+        const k = Math.sqrt((cols * rows) / MAX_CELLS);
+        cellW *= k; cellH *= k;
+        cols = Math.ceil(w / cellW);
+        rows = Math.ceil(h / cellH);
+      }
+      return { cellW, cellH, cols, rows };
+    }
+
+    /* пересборка только атласа глифов (без сброса симуляции/частиц/кадра) */
+    _rebuildGlyphs() {
+      if (!this.preset) return;
+      const p = this.preset;
+      this.levels = p.levels || 9;
+      this.bg = p.bg || '#030304';
+      this.bgTrail = cssRgba(this.bg, 1 - (p.trail || 0));
+      const charset = activeCharsetOf(p, this.params);
+      this._charsetKey = charset;
+      this.palette = paletteFor(this.paletteMode, p, this.accent, this.levels);
+      this.glyphs = makeGlyphTiles({
+        charset, palette: this.palette,
+        cellW: this.cellW, cellH: this.cellH, dpr: this.dpr, glow: this.params.glow
+      });
     }
 
     /* геометрия сетки */
     resize() {
       const w = Math.max(1, global.innerWidth), h = Math.max(1, global.innerHeight);
       this.W = w; this.H = h;
+      this.dpr = Math.min(global.devicePixelRatio || 1, 1.5);
       this.canvas.width = Math.round(w * this.dpr);
       this.canvas.height = Math.round(h * this.dpr);
       this.canvas.style.width = w + 'px';
       this.canvas.style.height = h + 'px';
-      this.cellW = this.params.density;
-      this.cellH = Math.max(6, Math.round(this.params.density * 1.55));
-      this.cols = Math.ceil(w / this.cellW);
-      this.rows = Math.ceil(h / this.cellH);
-      if (this.cols * this.rows > MAX_CELLS) {
-        const k = Math.sqrt((this.cols * this.rows) / MAX_CELLS);
-        this.cellW *= k; this.cellH *= k;
-        this.cols = Math.ceil(w / this.cellW);
-        this.rows = Math.ceil(h / this.cellH);
+      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      const grid = this._computeGrid(w, h, this.params.density);
+      this.cellW = grid.cellW; this.cellH = grid.cellH;
+      this.cols = grid.cols; this.rows = grid.rows;
+      if (this.preset) {
+        this._rebuildGlyphs();
+        if (!this.state) this.state = this.preset.init ? (this.preset.init(this.env(0)) || {}) : {};
       }
-      this._directFont = -1;
-      if (this.preset) this.rebuild();
       this.renderNow();
     }
 
@@ -235,10 +310,31 @@
       this.renderNow();
     }
 
+    /* применить полный вид за ОДНУ пересборку атласа и ОДИН кадр */
+    applyView(view) {
+      const presetChanged = !this.preset || this.preset.id !== view.preset.id;
+      if (view.params) Object.assign(this.params, view.params);
+      if (view.paletteMode) this.paletteMode = view.paletteMode;
+      if (view.accent) this.accent = view.accent;
+      if (view.mouseMode) this.mouse.mode = view.mouseMode;
+      this.preset = view.preset;
+
+      const grid = this._computeGrid(this.W, this.H, this.params.density);
+      this.cellW = grid.cellW; this.cellH = grid.cellH;
+      this.cols = grid.cols; this.rows = grid.rows;
+
+      this._rebuildGlyphs();
+      if (presetChanged || !this.state) {
+        this.t = 0;
+        this.state = this.preset.init ? (this.preset.init(this.env(0)) || {}) : {};
+      }
+      this.renderNow();
+    }
+
     /* мгновенный кадр: чтобы смена обоев/настроек была видна сразу,
        даже если цикл приостановлен или браузер редко даёт rAF */
     renderNow() {
-      if (!this.preset) return;
+      if (!this.preset || !this.glyphs) return;
       const env = this.env(0);
       if (this.preset.update) this.preset.update(this.state, env, 0);
       this.render(env);
@@ -246,30 +342,27 @@
 
     rebuild() {
       if (!this.preset) return;
-      const p = this.preset;
-      this.levels = p.levels || 9;
-      this.bg = p.bg || '#030304';
-      this.bgTrail = cssRgba(this.bg, 1 - (p.trail || 0));
-      this.palette = paletteFor(this.paletteMode, p, this.accent, this.levels);
-      this.glyphs = makeGlyphTiles({
-        charset: p.charset, palette: this.palette,
-        cellW: this.cellW, cellH: this.cellH, dpr: this.dpr, glow: this.params.glow
-      });
-      this.state = p.init ? (p.init(this.env(0)) || {}) : {};
-      this._directFont = -1;
+      this._rebuildGlyphs();
+      this.state = this.preset.init ? (this.preset.init(this.env(0)) || {}) : {};
     }
 
     setPalette(mode, accent) {
       this.paletteMode = mode;
       if (accent) this.accent = accent;
-      if (this.preset) {
-        this.palette = paletteFor(mode, this.preset, this.accent, this.levels);
-        this.glyphs = makeGlyphTiles({
-          charset: this.preset.charset, palette: this.palette,
-          cellW: this.cellW, cellH: this.cellH, dpr: this.dpr, glow: this.params.glow
-        });
-        this._directFont = -1;
+      this._rebuildGlyphs();
+      this.renderNow();
+    }
+
+    setMediaOptions(opts) {
+      let needGlyphs = false;
+      if ('fit' in opts) this.mediaFit = opts.fit;
+      if ('invert' in opts) this.mediaInvert = !!opts.invert;
+      if ('charset' in opts && opts.charset !== this.mediaCharset) {
+        this.mediaCharset = opts.charset;
+        needGlyphs = !!(this.preset && this.preset.media);
       }
+      if ('insetRight' in opts) this.viewInsetRight = Math.max(0, opts.insetRight | 0);
+      if (needGlyphs) this._rebuildGlyphs();
       this.renderNow();
     }
 
@@ -277,9 +370,14 @@
       const grid = 'density' in patch && patch.density !== this.params.density;
       const atlas = 'glow' in patch && patch.glow !== this.params.glow;
       Object.assign(this.params, patch);
-      if (grid) this.resize();
-      else {
-        if (atlas && this.preset) this.rebuild();
+      if (grid) {
+        const g = this._computeGrid(this.W, this.H, this.params.density);
+        this.cellW = g.cellW; this.cellH = g.cellH;
+        this.cols = g.cols; this.rows = g.rows;
+        this._rebuildGlyphs();
+        this.renderNow();
+      } else {
+        if (atlas && this.preset) this._rebuildGlyphs();
         this.renderNow();
       }
     }
@@ -288,7 +386,7 @@
     setMouse(x, y) { this.mouse.x = x; this.mouse.y = y; this.mouse.active = true; }
     leaveMouse() { this.mouse.active = false; }
 
-    /* На время записи GIF курсор не должен попадать в кадр. Все потребители
+    /* На время записи GIF/WebM курсор не должен попадать в кадр. Все потребители
        (свечение/волна/пустота, частицы «Потоков», параллакс фото) читают
        мышь из env(), поэтому достаточно выдать им «выключенную» мышь. */
     setMouseLock(locked) {
@@ -296,42 +394,50 @@
       this.renderNow();
     }
 
-    env(dt) {
-      const locked = this.mouse.locked;
+    env(dt, override) {
+      const locked = this.mouse.locked || (override && override.lockMouse);
+      const cols = override ? override.cols : this.cols;
+      const rows = override ? override.rows : this.rows;
+      const cellW = override ? override.cellW : this.cellW;
+      const cellH = override ? override.cellH : this.cellH;
       return {
-        t: this.t, dt: dt, cols: this.cols, rows: this.rows,
-        aspect: this.cols / Math.max(1, this.rows),
-        cellAspect: this.cellW / this.cellH,
+        t: this.t, dt: dt, cols, rows,
+        aspect: cols / Math.max(1, rows),
+        cellAspect: cellW / cellH,
+        W: override ? override.W : this.W,
+        H: override ? override.H : this.H,
+        insetRight: override ? 0 : this.viewInsetRight,
+        media: { fit: this.mediaFit, invert: this.mediaInvert, charset: this.mediaCharset },
         noise: this.noise.noise3, fbm: this.noise.fbm, hash: this.noise.hash, rnd: this.noise.rnd,
         params: this.params,
         mouse: {
           x: locked ? -9999 : this.mouse.x,
           y: locked ? -9999 : this.mouse.y,
-          cx: locked ? -50 : this.mouse.x / this.cellW,
-          cy: locked ? -50 : this.mouse.y / this.cellH,
+          cx: locked ? -50 : this.mouse.x / cellW,
+          cy: locked ? -50 : this.mouse.y / cellH,
           active: locked || this.mouse.mode === 'off' ? false : this.mouse.active,
           mode: locked ? 'off' : this.mouse.mode
         }
       };
     }
 
-    render(env) {
-      const ctx = this.ctx, p = this.preset;
-      const { cellW, cellH, cols, rows, W, H, dpr } = this;
-      const { tiles, pad, tileW, tileH } = this.glyphs;
-      const charset = p.charset, lastChar = charset.length - 1, lastLevel = this.levels - 1;
+    _drawFieldTo(ctx, target, env, clearFull) {
+      const p = this.preset;
+      const { cellW, cellH, cols, rows, W, H } = target;
+      const { atlas, pad, tileW, tileH, tilePxW, tilePxH, fontSize } = target.glyphs;
+      const charset = target.charset, lastChar = charset.length - 1, lastLevel = target.levels - 1;
       const gamma = this.params.contrast * (p.gamma || 1);
+      const gammaLut = target.gammaLut;
       const grain = this.params.grain * (p.grainMul != null ? p.grainMul : 1);
       const thr = p.threshold != null ? p.threshold : 0.02;
       const flick = Math.floor(this.t * (p.flickerRate || 6));
       const m = env.mouse, mActive = m.active && m.mode !== 'off';
       const mx = m.cx, my = m.cy, R = 11;
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = p.trail ? this.bgTrail : this.bg;
+      ctx.fillStyle = (p.trail && !clearFull) ? this.bgTrail : this.bg;
       ctx.fillRect(0, 0, W, H);
 
-      const field = p.field, state = this.state, hash = this.noise.hash;
+      const field = p.field, state = target.state || this.state, hash = this.noise.hash;
       const orig = this.params.originalColors;
       let directReady = false;
 
@@ -344,8 +450,10 @@
           else { v = out.v; glyph = out.glyph; rgb = out.rgb; }
 
           if (mActive && (mx > -50 || my > -50)) {
-            const d = Math.sqrt((cx - mx) * (cx - mx) + (cy - my) * (cy - my));
-            if (d < R) {
+            const dx = cx - mx, dy = cy - my;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < R * R) {
+              const d = Math.sqrt(d2);
               const f = 1 - d / R, f2 = f * f;
               if (m.mode === 'glow') v += f2 * 0.6;
               else if (m.mode === 'ripple') v += Math.sin(d * 1.15 - this.t * 5) * Math.exp(-d * 0.24) * 0.34 + f2 * 0.16;
@@ -355,7 +463,7 @@
 
           if (!(v > thr)) continue;
           if (v > 1) v = 1;
-          const shaped = Math.pow(v, gamma);
+          const shaped = gammaLut ? gammaLut[(v * 255 + 0.5) | 0] : Math.pow(v, gamma);
           const level = Math.min(lastLevel, (shaped * lastLevel) | 0);
 
           let ci;
@@ -368,17 +476,33 @@
 
           if (rgb && orig) {
             if (!directReady) {
-              ctx.font = this.glyphs.fontSize + 'px ' + FONT;
+              ctx.font = fontSize + 'px ' + FONT;
               ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
               directReady = true;
             }
             ctx.fillStyle = rgb;
             ctx.fillText(charset[ci], cx * cellW + cellW / 2, y + cellH / 2);
           } else {
-            ctx.drawImage(tiles[ci][level], cx * cellW - pad, y - pad, tileW, tileH);
+            ctx.drawImage(
+              atlas,
+              ci * tilePxW, level * tilePxH, tilePxW, tilePxH,
+              cx * cellW - pad, y - pad, tileW, tileH
+            );
           }
         }
       }
+    }
+
+    render(env) {
+      const p = this.preset;
+      const charset = this._charsetKey || activeCharsetOf(p, this.params);
+      const gamma = this.params.contrast * (p.gamma || 1);
+      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      this._drawFieldTo(this.ctx, {
+        cellW: this.cellW, cellH: this.cellH, cols: this.cols, rows: this.rows,
+        W: this.W, H: this.H, glyphs: this.glyphs, charset, levels: this.levels,
+        gammaLut: this._ensureGammaLut(gamma), state: this.state
+      }, env, false);
     }
 
     _loop(now) {
@@ -389,6 +513,8 @@
       if (dt > 0.1) dt = 0.1;
       if (dt <= 0) return;
 
+      if (this.paused || !this.preset) return;
+
       this._frames++;
       this._fpsTime += dt;
       if (this._fpsTime >= 0.5) {
@@ -397,7 +523,6 @@
         if (this.onFrame) this.onFrame(this.fps);
       }
 
-      if (this.paused || !this.preset) return;
       const s = this.params.speed;
       this.t += dt * s;
       const env = this.env(dt * s);
@@ -415,18 +540,78 @@
       if (this._raf) global.cancelAnimationFrame(this._raf);
       this._raf = null;
     }
-    setPaused(v) { this.paused = !!v; }
-    togglePause() { this.paused = !this.paused; return this.paused; }
+    setPaused(v) { this.paused = !!v; if (!this.paused) this.last = 0; }
+    togglePause() { this.setPaused(!this.paused); return this.paused; }
 
-    savePNG(name) {
-      this.canvas.toBlob((blob) => {
+    /* рендер текущего кадра в offscreen-canvas нужного разрешения (для PNG 2K/4K и FX) */
+    renderExportCanvas(targetW, targetH, includeFx) {
+      if (!this.preset) return this.canvas;
+      const sameScreen = (!targetW || targetW === this.W) && (!targetH || targetH === this.H);
+      const out = document.createElement('canvas');
+      if (sameScreen) {
+        out.width = this.canvas.width;
+        out.height = this.canvas.height;
+        const g = out.getContext('2d', { alpha: false });
+        g.drawImage(this.canvas, 0, 0);
+        if (includeFx) drawEffects(g, out.width, out.height);
+        return out;
+      }
+
+      const W = Math.max(64, targetW | 0), H = Math.max(64, targetH | 0);
+      out.width = W; out.height = H;
+      const g = out.getContext('2d', { alpha: false });
+      const scale = Math.max(1, W / Math.max(1, this.W));
+      const density = this.params.density * scale;
+      const grid = this._computeGrid(W, H, density);
+      const charset = activeCharsetOf(this.preset, this.params);
+      const glyphs = makeGlyphTiles({
+        charset, palette: this.palette,
+        cellW: grid.cellW, cellH: grid.cellH, dpr: 1, glow: this.params.glow
+      });
+      const env = this.env(0, { cols: grid.cols, rows: grid.rows, cellW: grid.cellW, cellH: grid.cellH, W, H, lockMouse: true });
+      let expState = this.state;
+      if (this.preset.media) {
+        expState = this.preset.init ? (this.preset.init(env) || {}) : {};
+        if (this.preset.update) this.preset.update(expState, env, 0);
+      } else if (this.preset.id === 'matrix' || this.preset.id === 'flows') {
+        expState = this.preset.init ? (this.preset.init(env) || {}) : {};
+        if (this.preset.update) {
+          for (let i = 0; i < 60; i++) {
+            const tickEnv = Object.assign({}, env, { t: env.t + i / 30, dt: 1 / 30 });
+            this.preset.update(expState, tickEnv, 1 / 30);
+          }
+        }
+      }
+      const gamma = this.params.contrast * (this.preset.gamma || 1);
+      this._drawFieldTo(g, {
+        cellW: grid.cellW, cellH: grid.cellH, cols: grid.cols, rows: grid.rows,
+        W, H, glyphs, charset, levels: this.levels,
+        gammaLut: this._ensureGammaLut(gamma), state: expState
+      }, env, true);
+      if (includeFx) drawEffects(g, W, H);
+      return out;
+    }
+
+    savePNG(name, opts) {
+      opts = opts || {};
+      const src = (opts.width || opts.height || opts.includeFx)
+        ? this.renderExportCanvas(opts.width, opts.height, opts.includeFx)
+        : this.canvas;
+      const trigger = (blob) => {
         if (!blob) return;
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url; a.download = name || 'ascii-live.png';
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 4000);
-      }, 'image/png');
+      };
+      if (src.toBlob) {
+        src.toBlob(trigger, 'image/png');
+      } else {
+        const a = document.createElement('a');
+        a.href = src.toDataURL('image/png'); a.download = name || 'ascii-live.png';
+        document.body.appendChild(a); a.click(); a.remove();
+      }
     }
   }
 
@@ -435,19 +620,22 @@
      статичный кадр, advance(dt) ведёт живую анимацию под курсором. */
   function createPreview(canvas, preset, opts) {
     opts = opts || {};
-    const W = Math.max(40, Math.round(canvas.clientWidth || 140));
-    const H = Math.max(24, Math.round(canvas.clientHeight || 42));
+    const W = Math.max(40, Math.round(opts.width || canvas.clientWidth || 140));
+    const H = Math.max(24, Math.round(opts.height || canvas.clientHeight || 42));
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext('2d');
     const cellW = 6, cellH = 9;
     const cols = Math.ceil(W / cellW), rows = Math.ceil(H / cellH);
     const noise = makeNoise(9137);
     const levels = preset.levels || 9;
+    const charset = activeCharsetOf(preset, opts.params || DEFAULT_PARAMS);
     const palette = paletteFor(opts.paletteMode || 'author', preset, opts.accent, levels);
-    const glyphs = makeGlyphTiles({ charset: preset.charset, palette, cellW, cellH, dpr: 1, glow: 0.15 });
+    const glyphs = makeGlyphTiles({ charset, palette, cellW, cellH, dpr: 1, glow: 0.15 });
 
     const base = {
-      cols, rows, aspect: cols / rows, cellAspect: cellW / cellH, params: DEFAULT_PARAMS,
+      cols, rows, aspect: cols / rows, cellAspect: cellW / cellH, W, H, insetRight: 0,
+      media: opts.media || { fit: 'contain', invert: false, charset: 'classic' },
+      params: opts.params || DEFAULT_PARAMS,
       noise: noise.noise3, fbm: noise.fbm, hash: noise.hash, rnd: noise.rnd,
       mouse: { x: -9999, y: -9999, cx: -50, cy: -50, active: false, mode: 'off' }
     };
@@ -456,10 +644,10 @@
     let t = 3.7;
     if (preset.update) for (let i = 0; i < 110; i++) preset.update(state, at(i / 30, 1 / 30), 1 / 30);
 
-    const { tiles, pad, tileW, tileH } = glyphs;
-    const lastChar = preset.charset.length - 1, lastLevel = levels - 1;
+    const { atlas, pad, tileW, tileH, tilePxW, tilePxH } = glyphs;
+    const lastChar = charset.length - 1, lastLevel = levels - 1;
     const gamma = preset.gamma || 1;
-    /* миниатюра 42px теряет полутона — тёмные поля слегка усиливаем,
+    /* миниатюра теряет полутона — тёмные поля слегка усиливаем,
        не меняя физику самих обоев */
     const boost = preset.previewBoost || 1;
     const thr = (preset.threshold != null ? preset.threshold : 0.02) / boost;
@@ -480,7 +668,11 @@
             ? clamp(Math.round(glyph * lastChar), 0, lastChar)
             : clamp(Math.round(shaped * lastChar), 0, lastChar);
           if (ci === 0 && level === 0) continue;
-          ctx.drawImage(tiles[ci][level], cx * cellW - pad, cy * cellH - pad, tileW, tileH);
+          ctx.drawImage(
+            atlas,
+            ci * tilePxW, level * tilePxH, tilePxW, tilePxH,
+            cx * cellW - pad, cy * cellH - pad, tileW, tileH
+          );
         }
       }
     }
@@ -502,7 +694,7 @@
 
   Object.assign(ASCII, {
     clamp, lerp, makeRandom, makeNoise, buildPalette, paletteFor,
-    parseColor, cssRgb, PALETTE_MODES, DEFAULT_PARAMS,
+    parseColor, cssRgb, drawEffects, PALETTE_MODES, DEFAULT_PARAMS,
     makeGlyphTiles, AsciiEngine, createPreview, renderPreview
   });
 })(window);

@@ -12,7 +12,7 @@
   const PRESETS = [
 
     /* ── 01 · ТЬМА ───────────────────────────────────────────
-       Первый экран. Почти чёрный, но дышащий:低频 шум,
+       Первый экран. Почти чёрный, но дышащий: низкочастотный шум,
        редкие вспышки, медленный дрейф. Громкость намеренно
        на грани видимого — это изображение с малой амплитудой. */
     {
@@ -203,11 +203,25 @@
         const n = Math.max(140, Math.floor(e.cols * e.rows * 0.06));
         const ps = [];
         for (let i = 0; i < n; i++) ps.push({ x: e.rnd() * e.cols, y: e.rnd() * e.rows });
-        return { ps, grid: new Float32Array(e.cols * e.rows) };
+        return { ps, grid: new Float32Array(e.cols * e.rows), _cols: e.cols, _rows: e.rows };
       },
       update(s, e, dt) {
         const g = s.grid;
-        if (g.length !== e.cols * e.rows) { s.grid = new Float32Array(e.cols * e.rows); return; }
+        const needed = e.cols * e.rows;
+        if (g.length !== needed || s._cols !== e.cols || s._rows !== e.rows) {
+          const oldCols = s._cols || e.cols, oldRows = s._rows || e.rows;
+          const sx = e.cols / Math.max(1, oldCols), sy = e.rows / Math.max(1, oldRows);
+          const targetN = Math.max(140, Math.floor(needed * 0.06));
+          for (const p of s.ps) {
+            p.x = Math.min(e.cols - 0.01, Math.max(0, p.x * sx));
+            p.y = Math.min(e.rows - 0.01, Math.max(0, p.y * sy));
+          }
+          while (s.ps.length < targetN) s.ps.push({ x: e.rnd() * e.cols, y: e.rnd() * e.rows });
+          if (s.ps.length > targetN) s.ps.length = targetN;
+          s.grid = new Float32Array(needed);
+          s._cols = e.cols; s._rows = e.rows;
+          return;
+        }
         g.fill(0);
         const t = e.t, m = e.mouse;
         for (const p of s.ps) {

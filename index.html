@@ -30,8 +30,9 @@
   <!-- ══ панель управления ══ -->
   <aside class="panel ui" id="panel" aria-label="Настройки обоев">
     <div class="panel__head">
-      <div>
+      <div class="panel__title-wrap">
         <h2 class="panel__title">Настроить обои</h2>
+        <span class="panel__subtitle" id="panelPresetLabel">01 · Тьма</span>
       </div>
       <div class="head-tools">
         <button class="icon-btn" id="btnHelp" type="button" title="Горячие клавиши (?)" aria-label="Горячие клавиши">?</button>
@@ -42,20 +43,26 @@
       </div>
     </div>
 
-    <div class="panel__body">
+    <div class="panel__body" id="panelBody">
 
       <!-- 0. мои обои -->
       <section class="group group--shelf">
         <div class="group__head">
           <h3>Мои обои</h3>
-          <button class="mini-btn mini-btn--add" id="btnAddSlot" type="button" title="Сохранить вид" aria-label="Сохранить вид">+</button>
+          <div class="group__tools">
+            <button class="mini-btn mini-btn--icon" id="btnImportSlots" type="button" title="Импортировать слоты из JSON" aria-label="Импортировать слоты">↥</button>
+            <button class="mini-btn mini-btn--icon" id="btnExportSlots" type="button" title="Экспортировать слоты в JSON" aria-label="Экспортировать слоты">↧</button>
+            <button class="mini-btn mini-btn--add" id="btnAddSlot" type="button" title="Сохранить вид" aria-label="Сохранить вид">+</button>
+          </div>
         </div>
+        <input type="file" id="slotsImportInput" accept="application/json,.json" hidden>
         <form class="slot-form" id="slotForm" hidden>
           <input type="text" id="slotName" maxlength="28" placeholder="Название вида" autocomplete="off" aria-label="Название вида">
           <button class="mini-btn mini-btn--solid" type="submit">Сохранить</button>
           <button class="mini-btn" id="slotCancel" type="button" aria-label="Отмена">×</button>
         </form>
         <div class="slots" id="slotList"></div>
+        <p class="shelf-empty" id="slotEmpty">Нажмите «+», чтобы сохранить текущий вид (до 20 слотов).</p>
       </section>
 
       <!-- 1. выбор обоев -->
@@ -87,31 +94,34 @@
 
       <!-- 3. движение -->
       <section class="group">
-        <div class="group__head"><h3>Движение</h3></div>
+        <div class="group__head">
+          <h3>Движение</h3>
+          <button class="text-btn" id="btnResetParams" type="button" title="Вернуть параметры этого поля к авторским">Сбросить поле</button>
+        </div>
 
         <label class="slider" for="density">
           <span class="slider__label">Крупность знаков</span><output id="densityVal">11 px</output>
-          <input type="range" id="density" min="7" max="22" step="1" value="11">
-          <small class="slider__hint">Размер одного символа. Меньше px — мельче и плотнее сетка.</small>
+          <input type="range" id="density" min="7" max="22" step="1" value="11" title="Двойной клик — сбросить">
+          <small class="slider__hint">Размер символа (двойной клик — сброс). Меньше px — плотнее сетка.</small>
         </label>
         <label class="slider" for="speed">
           <span class="slider__label">Скорость</span><output id="speedVal">1.0×</output>
-          <input type="range" id="speed" min="0" max="3" step="0.05" value="1">
+          <input type="range" id="speed" min="0" max="3" step="0.05" value="1" title="Двойной клик — сбросить">
           <small class="slider__hint">0 — стоп, 1 — обычный темп, 3 — втрое быстрее.</small>
         </label>
         <label class="slider" for="contrast">
           <span class="slider__label">Контраст</span><output id="contrastVal">1.00</output>
-          <input type="range" id="contrast" min="0.4" max="2.2" step="0.05" value="1">
+          <input type="range" id="contrast" min="0.4" max="2.2" step="0.05" value="1" title="Двойной клик — сбросить">
           <small class="slider__hint">Насколько резко вспыхивают яркие участки поля.</small>
         </label>
         <label class="slider" for="glow">
           <span class="slider__label">Свечение</span><output id="glowVal">35%</output>
-          <input type="range" id="glow" min="0" max="1.4" step="0.05" value="0.35">
+          <input type="range" id="glow" min="0" max="1.4" step="0.05" value="0.35" title="Двойной клик — сбросить">
           <small class="slider__hint">Мягкий ореол вокруг знаков. 0 — совсем без свечения.</small>
         </label>
         <label class="slider" for="grain">
           <span class="slider__label">Дрожь знаков</span><output id="grainVal">12%</output>
-          <input type="range" id="grain" min="0" max="0.6" step="0.02" value="0.12">
+          <input type="range" id="grain" min="0" max="0.6" step="0.02" value="0.12" title="Двойной клик — сбросить">
           <small class="slider__hint">Как часто символы меняются и подрагивают.</small>
         </label>
       </section>
@@ -133,28 +143,80 @@
         <button class="drop" id="mediaDrop" type="button">
           <span class="drop__icon" aria-hidden="true">↥</span>
           <span class="drop__text" id="mediaStatus">Перетащите файл сюда или нажмите</span>
-          <span class="drop__hint">PNG · JPG · GIF · MP4 · WebM</span>
+          <span class="drop__hint">PNG · JPG · GIF · WebP · MP4 · WebM · MOV</span>
         </button>
         <input type="file" id="mediaInput" accept="image/*,video/*" hidden>
         <div class="media-actions" id="mediaActions" hidden>
-          <label class="check"><input type="checkbox" id="originalColors"><span>Цвета оригинала</span></label>
-          <button class="text-btn" id="mediaClear" type="button">Убрать файл</button>
+          <div class="media-row">
+            <div class="seg seg--2" id="mediaFit" role="group" aria-label="Масштаб медиа">
+              <button type="button" data-fit="contain" class="is-on">Вписать</button>
+              <button type="button" data-fit="cover">Заполнить</button>
+            </div>
+            <button class="text-btn" id="mediaClear" type="button">Убрать</button>
+          </div>
+          <div class="media-row media-row--checks">
+            <label class="check"><input type="checkbox" id="originalColors"><span>Цвета оригинала</span></label>
+            <label class="check"><input type="checkbox" id="mediaInvert"><span>Инверсия</span></label>
+          </div>
+          <label class="select-row" for="mediaCharset">
+            <span>Символы</span>
+            <select id="mediaCharset" aria-label="Набор символов для медиа">
+              <option value="classic">Классика</option>
+              <option value="dense">Плотный</option>
+              <option value="soft">Мягкий</option>
+              <option value="blocks">Блоки</option>
+              <option value="binary">0 / 1</option>
+            </select>
+          </label>
+          <div class="video-bar" id="videoControls" hidden>
+            <button class="mini-btn mini-btn--icon" id="vidPlay" type="button" aria-label="Пауза / воспроизвести видео" title="Воспроизвести / пауза видео">⏸</button>
+            <input type="range" id="vidSeek" min="0" max="100" step="0.1" value="0" aria-label="Позиция видео">
+            <span class="video-bar__time" id="vidTime">0:00</span>
+            <button class="mini-btn mini-btn--icon" id="vidMute" type="button" aria-label="Звук видео" title="Включить / выключить звук">🔇</button>
+          </div>
         </div>
       </section>
 
-      <!-- 6. действия -->
-      <section class="group group--actions">
-        <div class="actions">
-          <button class="btn" id="btnPause" type="button" title="Пауза / продолжить (пробел)"><span>⏸</span> Пауза</button>
-          <button class="btn" id="btnRandom" type="button" title="Случайные обои (R)"><span>🎲</span> Случайно</button>
-          <button class="btn" id="btnFullscreen" type="button" title="На весь экран (F)"><span>⛶</span> Экран</button>
-          <button class="btn" id="btnSave" type="button" title="Сохранить кадр в PNG (S)"><span>↓</span> PNG</button>
-          <button class="btn" id="btnGif" type="button" title="Записать 3 секунды в GIF (G)"><span>●</span> GIF</button>
-          <button class="btn" id="btnShare" type="button" title="Скопировать ссылку на этот вид"><span>⧉</span> Ссылка</button>
-        </div>
-        <button class="cinema-btn" id="btnCinema" type="button">Режим обоев — убрать весь интерфейс <kbd>H</kbd></button>
-      </section>
+    </div>
 
+    <!-- 6. закреплённый футер действий -->
+    <div class="panel__foot">
+      <div class="rec-bar" id="recBar" hidden>
+        <span class="rec-bar__dot" aria-hidden="true"></span>
+        <span class="rec-bar__text" id="recStatus">Запись…</span>
+        <button class="mini-btn" id="btnRecCancel" type="button">Отменить</button>
+      </div>
+      <div class="actions">
+        <button class="btn" id="btnPause" type="button" title="Пауза / продолжить (пробел)"><span>⏸</span> Пауза</button>
+        <button class="btn" id="btnRandom" type="button" title="Случайные обои (R)"><span>🎲</span> Случайно</button>
+        <button class="btn" id="btnFullscreen" type="button" title="На весь экран (F)"><span>⛶</span> Экран</button>
+        <button class="btn" id="btnSave" type="button" title="Сохранить кадр в PNG (S)"><span>↓</span> PNG</button>
+        <button class="btn" id="btnGif" type="button" title="Записать GIF (G)"><span>●</span> GIF</button>
+        <button class="btn" id="btnShare" type="button" title="Скопировать ссылку на этот вид"><span>⧉</span> Ссылка</button>
+      </div>
+      <details class="export-details" id="exportDetails">
+        <summary>Параметры экспорта</summary>
+        <div class="export-opts">
+          <label class="select-row" for="pngSize">
+            <span>Размер PNG</span>
+            <select id="pngSize" aria-label="Размер PNG">
+              <option value="screen">Как экран</option>
+              <option value="2k">2K (2560×1440)</option>
+              <option value="4k">4K (3840×2160)</option>
+            </select>
+          </label>
+          <label class="select-row" for="recDuration">
+            <span>Длительность</span>
+            <select id="recDuration" aria-label="Длительность записи">
+              <option value="3">3 сек</option>
+              <option value="5">5 сек</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="exportFx"><span>Запечь виньетку и сканлайны</span></label>
+          <button class="mini-btn export-webm" id="btnWebm" type="button" title="Записать лёгкое видео WebM">● Записать WebM</button>
+        </div>
+      </details>
+      <button class="cinema-btn" id="btnCinema" type="button">Режим обоев — убрать весь интерфейс <kbd>H</kbd></button>
     </div>
   </aside>
 
@@ -182,7 +244,7 @@
         <h2 id="shareTitle">Ссылка на этот вид</h2>
         <button class="icon-btn" id="shareClose" type="button" aria-label="Закрыть">×</button>
       </div>
-      <p class="sheet__foot" style="margin:0 0 10px">Браузер не дал скопировать автоматически — ссылка уже выделена, нажмите Ctrl+C.</p>
+      <p class="sheet__foot sheet__lead">Браузер не дал скопировать автоматически — ссылка уже выделена, нажмите Ctrl+C.</p>
       <input type="text" id="shareUrl" class="share-url" readonly aria-label="Ссылка на вид">
     </div>
   </div>
@@ -201,7 +263,10 @@
   </div>
 
   <p class="hint ui" id="hint">? — клавиши · Ctrl+Z — отменить · H — чистый экран · G — записать GIF</p>
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span id="toastText"></span>
+    <button type="button" class="toast__action" id="toastAction" hidden></button>
+  </div>
 
   <script src="js/ascii-engine.js"></script>
   <script src="js/presets.js"></script>
