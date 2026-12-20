@@ -30,19 +30,25 @@
     const table = new Float32Array(256);
     for (let i = 0; i < 256; i++) table[i] = rnd();
 
-    function h(i, j, k) {
-      let n = (Math.imul(i | 0, 374761393) + Math.imul(j | 0, 668265263) + Math.imul(k | 0, 1442695041)) | 0;
-      n = Math.imul(n ^ (n >>> 13), 1274126177) | 0;
+    const P1 = 374761393, P2 = 668265263, P3 = 1442695041, M = 1274126177;
+
+    function mix(n) {
+      n = Math.imul(n ^ (n >>> 13), M) | 0;
       return table[(n ^ (n >>> 16)) & 255];
     }
 
     function noise3(x, y, z) {
       const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
       const xf = smooth(x - xi), yf = smooth(y - yi), zf = smooth(z - zi);
-      const a = lerp(h(xi, yi, zi), h(xi + 1, yi, zi), xf);
-      const b = lerp(h(xi, yi + 1, zi), h(xi + 1, yi + 1, zi), xf);
-      const c = lerp(h(xi, yi, zi + 1), h(xi + 1, yi, zi + 1), xf);
-      const d = lerp(h(xi, yi + 1, zi + 1), h(xi + 1, yi + 1, zi + 1), xf);
+      const x0 = Math.imul(xi | 0, P1), x1 = (x0 + P1) | 0;
+      const y0 = Math.imul(yi | 0, P2), y1 = (y0 + P2) | 0;
+      const z0 = Math.imul(zi | 0, P3), z1 = (z0 + P3) | 0;
+      const y0z0 = (y0 + z0) | 0, y1z0 = (y1 + z0) | 0;
+      const y0z1 = (y0 + z1) | 0, y1z1 = (y1 + z1) | 0;
+      const a = lerp(mix((x0 + y0z0) | 0), mix((x1 + y0z0) | 0), xf);
+      const b = lerp(mix((x0 + y1z0) | 0), mix((x1 + y1z0) | 0), xf);
+      const c = lerp(mix((x0 + y0z1) | 0), mix((x1 + y0z1) | 0), xf);
+      const d = lerp(mix((x0 + y1z1) | 0), mix((x1 + y1z1) | 0), xf);
       return lerp(lerp(a, b, yf), lerp(c, d, yf), zf);
     }
 
@@ -160,11 +166,17 @@
     g.textAlign = 'center';
     g.textBaseline = 'middle';
 
+    const isSpace = new Uint8Array(charset.length);
+    for (let ci = 0; ci < charset.length; ci++) {
+      if (charset[ci] === ' ') isSpace[ci] = 1;
+    }
+
     for (let l = 0; l < palette.length; l++) {
       const col = palette[l];
       const hasGlow = glow > 0 && l > palette.length * 0.42;
       const blur = hasGlow ? Math.min(24, cellH * 0.8 * glow * (0.35 + l / palette.length)) : 0;
       for (let ci = 0; ci < charset.length; ci++) {
+        if (isSpace[ci]) continue;
         const ox = ci * tilePxW, oy = l * tilePxH;
         g.save();
         g.beginPath();
@@ -181,7 +193,7 @@
         g.restore();
       }
     }
-    return { atlas, pad, tileW, tileH, tilePxW, tilePxH, fontSize };
+    return { atlas, pad, tileW, tileH, tilePxW, tilePxH, fontSize, isSpace };
   }
 
   /* ── запекание оптических эффектов в PNG/GIF/WebM ───────── */
@@ -236,13 +248,69 @@
       this._frames = 0;
       this._fpsTime = 0;
       this._raf = null;
+      this._running = false;
+      this._hidden = false;
       this._gammaKey = -1;
       this._gammaLut = new Float32Array(256);
       this._charsetKey = '';
+      this._origAtlas = null;
+      this._origCtx = null;
+      this._origMap = new Map();
+      this._origNext = 0;
+      this._origKey = '';
       this.onFrame = null;
       this.onTick = null;
       this._loop = this._loop.bind(this);
       this.resize();
+    }
+
+    _resetOrigCache() {
+      this._origMap.clear();
+      this._origNext = 0;
+      this._origKey = '';
+    }
+
+    _ensureOrigSlot(ci, rgb, cellW, cellH, fontSize, dpr) {
+      const key = ci + '|' + rgb;
+      const hit = this._origMap.get(key);
+      if (hit !== undefined) return hit;
+
+      const COLS = 32, MAX = 1024;
+      const sw = Math.max(1, Math.ceil(cellW * dpr));
+      const sh = Math.max(1, Math.ceil(cellH * dpr));
+      const cfgKey = sw + 'x' + sh + ':' + fontSize;
+      if (!this._origAtlas || this._origKey !== cfgKey) {
+        if (!this._origAtlas) {
+          this._origAtlas = document.createElement('canvas');
+          this._origCtx = this._origAtlas.getContext('2d');
+        }
+        this._origAtlas.width = COLS * sw;
+        this._origAtlas.height = COLS * sh;
+        this._origMap.clear();
+        this._origNext = 0;
+        this._origKey = cfgKey;
+      }
+      if (this._origNext >= MAX) {
+        this._origCtx.clearRect(0, 0, this._origAtlas.width, this._origAtlas.height);
+        this._origMap.clear();
+        this._origNext = 0;
+      }
+      const slot = this._origNext++;
+      const gx = (slot & 31) * sw;
+      const gy = (slot >> 5) * sh;
+      const g = this._origCtx;
+      g.save();
+      g.clearRect(gx, gy, sw, sh);
+      g.translate(gx, gy);
+      g.scale(dpr, dpr);
+      g.font = fontSize + 'px ' + FONT;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = rgb;
+      g.fillText(this._charsetKey[ci], cellW / 2, cellH / 2);
+      g.restore();
+      this._origMap.set(key, slot);
+      return slot;
     }
 
     _ensureGammaLut(gamma) {
@@ -276,6 +344,7 @@
       this.bgTrail = cssRgba(this.bg, 1 - (p.trail || 0));
       const charset = activeCharsetOf(p, this.params);
       this._charsetKey = charset;
+      this._resetOrigCache();
       this.palette = paletteFor(this.paletteMode, p, this.accent, this.levels);
       this.glyphs = makeGlyphTiles({
         charset, palette: this.palette,
@@ -424,15 +493,18 @@
     _drawFieldTo(ctx, target, env, clearFull) {
       const p = this.preset;
       const { cellW, cellH, cols, rows, W, H } = target;
-      const { atlas, pad, tileW, tileH, tilePxW, tilePxH, fontSize } = target.glyphs;
+      const { atlas, pad, tileW, tileH, tilePxW, tilePxH, fontSize, isSpace } = target.glyphs;
       const charset = target.charset, lastChar = charset.length - 1, lastLevel = target.levels - 1;
       const gamma = this.params.contrast * (p.gamma || 1);
       const gammaLut = target.gammaLut;
       const grain = this.params.grain * (p.grainMul != null ? p.grainMul : 1);
       const thr = p.threshold != null ? p.threshold : 0.02;
       const flick = Math.floor(this.t * (p.flickerRate || 6));
-      const m = env.mouse, mActive = m.active && m.mode !== 'off';
-      const mx = m.cx, my = m.cy, R = 11;
+      const m = env.mouse, mx = m.cx, my = m.cy, R = 11, R2 = R * R;
+      const mxActive = m.active && m.mode !== 'off' && (mx > -50 || my > -50);
+      const myMin = my - R, myMax = my + R;
+      const mMode = m.mode;
+      const useOrigCache = !target.noOrigCache;
 
       ctx.fillStyle = (p.trail && !clearFull) ? this.bgTrail : this.bg;
       ctx.fillRect(0, 0, W, H);
@@ -440,24 +512,32 @@
       const field = p.field, state = target.state || this.state, hash = this.noise.hash;
       const orig = this.params.originalColors;
       let directReady = false;
+      let lastFill = '';
+      const origSw = useOrigCache ? Math.max(1, Math.ceil(cellW * this.dpr)) : 0;
+      const origSh = useOrigCache ? Math.max(1, Math.ceil(cellH * this.dpr)) : 0;
 
       for (let cy = 0; cy < rows; cy++) {
         const y = cy * cellH;
+        const rowNear = mxActive && cy >= myMin && cy <= myMax;
+        const dy = rowNear ? (cy - my) : 0;
+        const dy2 = dy * dy;
         for (let cx = 0; cx < cols; cx++) {
           const out = field(cx, cy, env, state);
           let v, glyph = null, rgb = null;
           if (typeof out === 'number') v = out;
           else { v = out.v; glyph = out.glyph; rgb = out.rgb; }
 
-          if (mActive && (mx > -50 || my > -50)) {
-            const dx = cx - mx, dy = cy - my;
-            const d2 = dx * dx + dy * dy;
-            if (d2 < R * R) {
-              const d = Math.sqrt(d2);
-              const f = 1 - d / R, f2 = f * f;
-              if (m.mode === 'glow') v += f2 * 0.6;
-              else if (m.mode === 'ripple') v += Math.sin(d * 1.15 - this.t * 5) * Math.exp(-d * 0.24) * 0.34 + f2 * 0.16;
-              else if (m.mode === 'void') v *= 1 - f2 * 0.96;
+          if (rowNear) {
+            const dx = cx - mx;
+            if (dx > -R && dx < R) {
+              const d2 = dx * dx + dy2;
+              if (d2 < R2) {
+                const d = Math.sqrt(d2);
+                const f = 1 - d / R, f2 = f * f;
+                if (mMode === 'glow') v += f2 * 0.6;
+                else if (mMode === 'ripple') v += Math.sin(d * 1.15 - this.t * 5) * Math.exp(-d * 0.24) * 0.34 + f2 * 0.16;
+                else if (mMode === 'void') v *= 1 - f2 * 0.96;
+              }
             }
           }
 
@@ -472,16 +552,25 @@
             const j = (hash(cx, cy, flick) - 0.5) * grain;
             ci = clamp(Math.round((shaped + j) * lastChar), 0, lastChar);
           }
-          if (ci === 0 && level === 0) continue;
+          if (isSpace[ci]) continue;
 
           if (rgb && orig) {
-            if (!directReady) {
-              ctx.font = fontSize + 'px ' + FONT;
-              ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-              directReady = true;
+            if (useOrigCache && this._charsetKey === charset) {
+              const slot = this._ensureOrigSlot(ci, rgb, cellW, cellH, fontSize, this.dpr);
+              ctx.drawImage(
+                this._origAtlas,
+                (slot & 31) * origSw, (slot >> 5) * origSh, origSw, origSh,
+                cx * cellW, y, cellW, cellH
+              );
+            } else {
+              if (!directReady) {
+                ctx.font = fontSize + 'px ' + FONT;
+                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                directReady = true;
+              }
+              if (rgb !== lastFill) { ctx.fillStyle = rgb; lastFill = rgb; }
+              ctx.fillText(charset[ci], cx * cellW + cellW / 2, y + cellH / 2);
             }
-            ctx.fillStyle = rgb;
-            ctx.fillText(charset[ci], cx * cellW + cellW / 2, y + cellH / 2);
           } else {
             ctx.drawImage(
               atlas,
@@ -497,7 +586,6 @@
       const p = this.preset;
       const charset = this._charsetKey || activeCharsetOf(p, this.params);
       const gamma = this.params.contrast * (p.gamma || 1);
-      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       this._drawFieldTo(this.ctx, {
         cellW: this.cellW, cellH: this.cellH, cols: this.cols, rows: this.rows,
         W: this.W, H: this.H, glyphs: this.glyphs, charset, levels: this.levels,
@@ -505,15 +593,25 @@
       }, env, false);
     }
 
+    _schedule() {
+      if (this._raf || !this._running || this.paused || this._hidden) return;
+      this.last = 0;
+      this._raf = global.requestAnimationFrame(this._loop);
+    }
+    _cancel() {
+      if (this._raf) global.cancelAnimationFrame(this._raf);
+      this._raf = null;
+    }
+
     _loop(now) {
+      this._raf = null;
+      if (!this._running || this.paused || this._hidden || !this.preset) return;
       this._raf = global.requestAnimationFrame(this._loop);
       if (!this.last) this.last = now;
       let dt = (now - this.last) / 1000;
       this.last = now;
       if (dt > 0.1) dt = 0.1;
       if (dt <= 0) return;
-
-      if (this.paused || !this.preset) return;
 
       this._frames++;
       this._fpsTime += dt;
@@ -532,15 +630,23 @@
     }
 
     start() {
-      if (this._raf) return;
-      this.last = 0;
-      this._raf = global.requestAnimationFrame(this._loop);
+      this._running = true;
+      this._schedule();
     }
     stop() {
-      if (this._raf) global.cancelAnimationFrame(this._raf);
-      this._raf = null;
+      this._running = false;
+      this._cancel();
     }
-    setPaused(v) { this.paused = !!v; if (!this.paused) this.last = 0; }
+    setHidden(hidden) {
+      this._hidden = !!hidden;
+      if (this._hidden) this._cancel();
+      else this._schedule();
+    }
+    setPaused(v) {
+      this.paused = !!v;
+      if (this.paused) this._cancel();
+      else this._schedule();
+    }
     togglePause() { this.setPaused(!this.paused); return this.paused; }
 
     /* рендер текущего кадра в offscreen-canvas нужного разрешения (для PNG 2K/4K и FX) */
@@ -586,7 +692,7 @@
       this._drawFieldTo(g, {
         cellW: grid.cellW, cellH: grid.cellH, cols: grid.cols, rows: grid.rows,
         W, H, glyphs, charset, levels: this.levels,
-        gammaLut: this._ensureGammaLut(gamma), state: expState
+        gammaLut: this._ensureGammaLut(gamma), state: expState, noOrigCache: true
       }, env, true);
       if (includeFx) drawEffects(g, W, H);
       return out;
@@ -624,7 +730,7 @@
     const H = Math.max(24, Math.round(opts.height || canvas.clientHeight || 42));
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext('2d');
-    const cellW = 6, cellH = 9;
+    const cellW = H < 38 ? 5 : 6, cellH = H < 38 ? 7 : 9;
     const cols = Math.ceil(W / cellW), rows = Math.ceil(H / cellH);
     const noise = makeNoise(9137);
     const levels = preset.levels || 9;
@@ -644,7 +750,7 @@
     let t = 3.7;
     if (preset.update) for (let i = 0; i < 110; i++) preset.update(state, at(i / 30, 1 / 30), 1 / 30);
 
-    const { atlas, pad, tileW, tileH, tilePxW, tilePxH } = glyphs;
+    const { atlas, pad, tileW, tileH, tilePxW, tilePxH, isSpace } = glyphs;
     const lastChar = charset.length - 1, lastLevel = levels - 1;
     const gamma = preset.gamma || 1;
     /* миниатюра теряет полутона — тёмные поля слегка усиливаем,
@@ -667,7 +773,7 @@
           const ci = glyph != null
             ? clamp(Math.round(glyph * lastChar), 0, lastChar)
             : clamp(Math.round(shaped * lastChar), 0, lastChar);
-          if (ci === 0 && level === 0) continue;
+          if (isSpace[ci]) continue;
           ctx.drawImage(
             atlas,
             ci * tilePxW, level * tilePxH, tilePxW, tilePxH,

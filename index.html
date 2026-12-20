@@ -28,7 +28,7 @@
   </section>
 
   <!-- ══ панель управления ══ -->
-  <aside class="panel ui" id="panel" aria-label="Настройки обоев">
+  <aside class="panel ui" id="panel" aria-label="Настройки обоев" aria-describedby="panelPresetLabel">
     <div class="panel__head">
       <div class="panel__title-wrap">
         <h2 class="panel__title">Настроить обои</h2>
@@ -39,7 +39,7 @@
         <button class="icon-btn" id="btnUndo" type="button" title="Отменить (Ctrl+Z)" aria-label="Отменить">↶</button>
         <button class="icon-btn" id="btnRedo" type="button" title="Вернуть (Ctrl+Shift+Z)" aria-label="Вернуть">↷</button>
         <button class="icon-btn" id="btnReset" type="button" title="Сбросить вид к исходному" aria-label="Сбросить вид">⟲</button>
-        <button class="icon-btn" id="panelClose" type="button" title="Свернуть панель" aria-label="Свернуть панель">×</button>
+        <button class="icon-btn" id="panelClose" type="button" title="Свернуть панель" aria-label="Свернуть панель" aria-controls="panel" aria-expanded="true">×</button>
       </div>
     </div>
 
@@ -187,9 +187,9 @@
         <button class="mini-btn" id="btnRecCancel" type="button">Отменить</button>
       </div>
       <div class="actions">
-        <button class="btn" id="btnPause" type="button" title="Пауза / продолжить (пробел)"><span>⏸</span> Пауза</button>
+        <button class="btn" id="btnPause" type="button" title="Пауза / продолжить (пробел)" aria-pressed="false"><span>⏸</span> Пауза</button>
         <button class="btn" id="btnRandom" type="button" title="Случайные обои (R)"><span>🎲</span> Случайно</button>
-        <button class="btn" id="btnFullscreen" type="button" title="На весь экран (F)"><span>⛶</span> Экран</button>
+        <button class="btn" id="btnFullscreen" type="button" title="На весь экран (F)" aria-pressed="false"><span>⛶</span> Экран</button>
         <button class="btn" id="btnSave" type="button" title="Сохранить кадр в PNG (S)"><span>↓</span> PNG</button>
         <button class="btn" id="btnGif" type="button" title="Записать GIF (G)"><span>●</span> GIF</button>
         <button class="btn" id="btnShare" type="button" title="Скопировать ссылку на этот вид"><span>⧉</span> Ссылка</button>
@@ -221,7 +221,7 @@
   </aside>
 
   <!-- ══ кнопка возврата панели ══ -->
-  <button class="panel-open ui" id="panelOpen" type="button" hidden aria-label="Открыть настройки">
+  <button class="panel-open ui" id="panelOpen" type="button" hidden aria-label="Открыть настройки" aria-controls="panel" aria-expanded="false">
     <span aria-hidden="true">☰</span> Настроить
   </button>
 
@@ -263,8 +263,8 @@
   </div>
 
   <p class="hint ui" id="hint">? — клавиши · Ctrl+Z — отменить · H — чистый экран · G — записать GIF</p>
-  <div class="toast" id="toast" role="status" aria-live="polite">
-    <span id="toastText"></span>
+  <div class="toast" id="toast">
+    <span id="toastText" role="status" aria-live="polite" aria-atomic="true"></span>
     <button type="button" class="toast__action" id="toastAction" hidden></button>
   </div>
 

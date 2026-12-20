@@ -30,6 +30,28 @@
   const pendingSliderTimers = new Map();
   let lastModalOpener = null;
   let toastActionCb = null;
+  const reducedMotionQuery = global.matchMedia ? global.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const prefersReducedMotion = () => !!(reducedMotionQuery && reducedMotionQuery.matches);
+
+  function initGrainTexture() {
+    if (prefersReducedMotion() || global.innerWidth <= 720) return;
+    try {
+      const c = document.createElement('canvas');
+      c.width = 96; c.height = 96;
+      const g = c.getContext('2d');
+      const img = g.createImageData(96, 96);
+      const d = img.data;
+      let s = 1337;
+      for (let i = 0; i < d.length; i += 4) {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        const v = s >>> 24;
+        d[i] = d[i + 1] = d[i + 2] = v;
+        d[i + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      document.documentElement.style.setProperty('--grain-img', 'url("' + c.toDataURL('image/png') + '")');
+    } catch (_) {}
+  }
 
   const cloneView = (v) => ({
     presetId: v.presetId, paletteMode: v.paletteMode, accent: v.accent,
@@ -249,8 +271,9 @@
 
     const fromHash = parseHash();
     if (fromHash) Object.assign(state, fromHash);
-    else if (!hasSaved && global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    else if (!hasSaved && prefersReducedMotion()) {
       state.params.speed = 0.25;
+      state.params.grain = 0;
     }
 
     if (state.presetId === 'media' && !A.Media.ready) state.presetId = 'dark';
@@ -397,7 +420,7 @@
     }
   }
   function startHover(card, p) {
-    if (p.media && !A.Media.ready) return;
+    if (prefersReducedMotion() || (p.media && !A.Media.ready)) return;
     stopHover(card, false);
     const c = card.querySelector('canvas');
     const pv = A.createPreview(c, p, previewOpts(c));
@@ -433,7 +456,8 @@
     g.fillStyle = accent;
     g.font = (H < 38 ? '8.5px' : '9.5px') + ' monospace';
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(A.Media.ready ? '↥ ЗАМЕНИТЬ' : '↥ ФАЙЛ → ASCII', W / 2, H / 2);
+    const label = A.Media.ready ? '↥ ЗАМЕНИТЬ' : (W < 116 ? '↥ ФАЙЛ' : '↥ ФАЙЛ → ASCII');
+    g.fillText(label, W / 2, H / 2);
   }
   function renderCardPreview(card) {
     const p = presets.find((x) => x.id === card.dataset.id);
@@ -499,7 +523,10 @@
   }
   function updateActiveCards() {
     Array.prototype.forEach.call($('presetGrid').children, (card) => {
-      card.classList.toggle('is-on', card.dataset.id === state.presetId);
+      const on = card.dataset.id === state.presetId;
+      card.classList.toggle('is-on', on);
+      const main = card.querySelector('.preset-card__main');
+      if (main) main.setAttribute('aria-pressed', String(on));
     });
   }
   function applyFilter() {
@@ -659,7 +686,10 @@
     input.focus(); input.select();
     wake();
   }
-  function closeSlotForm() { $('slotForm').hidden = true; }
+  function closeSlotForm(returnFocus) {
+    $('slotForm').hidden = true;
+    if (returnFocus) $('btnAddSlot').focus();
+  }
   function saveSlot(e) {
     e.preventDefault();
     if (state.customSlots.length >= MAX_SLOTS) {
@@ -722,18 +752,20 @@
   }
   function updatePalettes() {
     Array.prototype.forEach.call($('paletteRow').children, (b) => {
-      b.classList.toggle('is-on', b.dataset.id === state.paletteMode);
+      const on = b.dataset.id === state.paletteMode;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
       if (b.dataset.id === 'custom') b.querySelector('.pal-chip__bar').style.background = gradient(['#000000', state.accent, '#ffffff']);
     });
   }
 
   /* ── слайдеры ──────────────────────────────────────────── */
   const SLIDERS = [
-    { id: 'density', key: 'density', fmt: (v) => Math.round(v) + ' px', debounce: 90 },
-    { id: 'speed', key: 'speed', fmt: (v) => Number(v).toFixed(2).replace(/0$/, '') + '×' },
-    { id: 'contrast', key: 'contrast', fmt: (v) => Number(v).toFixed(2) },
-    { id: 'glow', key: 'glow', fmt: (v) => Math.round(v * 100) + '%' },
-    { id: 'grain', key: 'grain', fmt: (v) => Math.round(v * 100) + '%' }
+    { id: 'density', key: 'density', fmt: (v) => Math.round(v) + ' px', vtext: (v) => Math.round(v) + ' пикселей', debounce: 90 },
+    { id: 'speed', key: 'speed', fmt: (v) => Number(v).toFixed(2).replace(/0$/, '') + '×', vtext: (v) => Number(v) === 0 ? 'Стоп' : Number(v).toFixed(2).replace(/0$/, '') + ' раза' },
+    { id: 'contrast', key: 'contrast', fmt: (v) => Number(v).toFixed(2), vtext: (v) => 'Контраст ' + Number(v).toFixed(2) },
+    { id: 'glow', key: 'glow', fmt: (v) => Math.round(v * 100) + '%', vtext: (v) => Math.round(v * 100) + ' процентов' },
+    { id: 'grain', key: 'grain', fmt: (v) => Math.round(v * 100) + '%', vtext: (v) => Math.round(v * 100) + ' процентов' }
   ];
   function fillTrack(el) {
     const pct = ((+el.value - +el.min) / (+el.max - +el.min)) * 100;
@@ -757,6 +789,7 @@
       el.addEventListener('input', () => {
         beginSliderGesture();
         out.textContent = s.fmt(el.value);
+        el.setAttribute('aria-valuetext', s.vtext(el.value));
         fillTrack(el);
         if (s.debounce) {
           const prev = pendingSliderTimers.get(s.key);
@@ -774,6 +807,7 @@
         pushHistory();
         el.value = defVal;
         out.textContent = s.fmt(defVal);
+        el.setAttribute('aria-valuetext', s.vtext(defVal));
         fillTrack(el);
         state.params[s.key] = defVal;
         engine.setParams({ [s.key]: defVal });
@@ -798,7 +832,9 @@
   }
   function syncMediaControls() {
     Array.prototype.forEach.call($('mediaFit').children, (b) => {
-      b.classList.toggle('is-on', b.dataset.fit === state.mediaFit);
+      const on = b.dataset.fit === state.mediaFit;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
     });
     $('originalColors').checked = !!state.params.originalColors;
     $('mediaInvert').checked = !!state.mediaInvert;
@@ -817,12 +853,17 @@
       const el = $(s.id);
       el.value = state.params[s.key];
       $(s.id + 'Val').textContent = s.fmt(el.value);
+      el.setAttribute('aria-valuetext', s.vtext(el.value));
       fillTrack(el);
     });
     $('accentColor').value = state.accent;
     $('accentHex').textContent = state.accent.toUpperCase();
     $('accentSwatch').style.background = state.accent;
-    Array.prototype.forEach.call($('mouseModes').children, (b) => b.classList.toggle('is-on', b.dataset.mode === state.mouseMode));
+    Array.prototype.forEach.call($('mouseModes').children, (b) => {
+      const on = b.dataset.mode === state.mouseMode;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
     syncMediaControls();
     updatePalettes();
     updateHistoryButtons();
@@ -960,6 +1001,7 @@
   function syncPauseButton() {
     const paused = engine.paused, b = $('btnPause');
     b.classList.toggle('is-on', paused);
+    b.setAttribute('aria-pressed', String(paused));
     b.innerHTML = paused ? '<span>▶</span> Продолжить' : '<span>⏸</span> Пауза';
     if (paused) $('fps').textContent = 'пауза';
   }
@@ -1002,15 +1044,21 @@
     if (on) toast('Чистый экран · нажмите H, чтобы вернуть интерфейс', 3400);
     dismissIntro();
   }
-  function togglePanel(force) {
+  function togglePanel(force, manageFocus) {
     const collapsed = force != null ? force : !document.body.classList.contains('panel-collapsed');
     const cinema = document.body.classList.contains('cinema');
     document.body.classList.toggle('panel-collapsed', collapsed);
     $('panelOpen').hidden = !collapsed;
+    $('panelOpen').setAttribute('aria-expanded', String(!collapsed));
+    $('panelClose').setAttribute('aria-expanded', String(!collapsed));
     setInert($('panel'), collapsed || cinema);
     setInert($('panelOpen'), !collapsed || cinema);
     setInert($('hud'), cinema || (!collapsed && global.innerWidth <= 720));
     updatePanelInset();
+    if (manageFocus && !cinema) {
+      if (collapsed) $('panelOpen').focus();
+      else $('panelClose').focus();
+    }
     wake();
   }
 
@@ -1321,8 +1369,8 @@
 
   /* ── привязка событий ──────────────────────────────────── */
   function bindEvents() {
-    $('panelClose').addEventListener('click', () => togglePanel(true));
-    $('panelOpen').addEventListener('click', () => togglePanel(false));
+    $('panelClose').addEventListener('click', () => togglePanel(true, true));
+    $('panelOpen').addEventListener('click', () => togglePanel(false, true));
     $('panelBody').addEventListener('scroll', wake, { passive: true });
     $('prevPreset').addEventListener('click', () => cycle(-1));
     $('nextPreset').addEventListener('click', () => cycle(1));
@@ -1352,9 +1400,9 @@
     });
 
     $('btnAddSlot').addEventListener('click', openSlotForm);
-    $('slotCancel').addEventListener('click', closeSlotForm);
+    $('slotCancel').addEventListener('click', () => closeSlotForm(true));
     $('slotForm').addEventListener('submit', saveSlot);
-    $('slotName').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeSlotForm(); } });
+    $('slotName').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeSlotForm(true); } });
     $('btnExportSlots').addEventListener('click', exportSlots);
     $('btnImportSlots').addEventListener('click', () => $('slotsImportInput').click());
     $('slotsImportInput').addEventListener('change', (e) => { importSlots(e.target.files[0]); e.target.value = ''; });
@@ -1448,7 +1496,7 @@
         return;
       }
 
-      if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+      if (e.target && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return;
       const k = e.key;
       if (e.ctrlKey || e.metaKey) {
         const c = k.toLowerCase();
@@ -1458,12 +1506,12 @@
       }
       if (e.altKey) return;
 
-      const onInteractive = e.target && /^(BUTTON|SUMMARY|A)$/.test(e.target.tagName);
+      const onInteractive = e.target && (/^(BUTTON|SUMMARY|A)$/.test(e.target.tagName) || e.target.getAttribute('role') === 'button');
       if (k === '?') { e.preventDefault(); toggleSheet(); }
       else if (k === 'Escape') {
         if (isRecording()) cancelRecording();
         else if (document.body.classList.contains('cinema')) toggleCinema(false);
-        else togglePanel(true);
+        else if (!document.body.classList.contains('panel-collapsed')) togglePanel(true, true);
       } else if (k === ' ') {
         if (onInteractive) return;
         e.preventDefault(); togglePause();
@@ -1519,20 +1567,26 @@
       }, 150);
     });
     document.addEventListener('fullscreenchange', () => {
-      $('btnFullscreen').innerHTML = document.fullscreenElement
+      const on = !!document.fullscreenElement;
+      $('btnFullscreen').setAttribute('aria-pressed', String(on));
+      $('btnFullscreen').innerHTML = on
         ? '<span>⛶</span> Выйти' : '<span>⛶</span> Экран';
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && isRecording()) {
-        cancelRecording();
-        toast('Запись прервана при сворачивании вкладки', 3400);
+      if (document.hidden) {
+        stopAllHover();
+        if (isRecording()) {
+          cancelRecording();
+          toast('Запись прервана при сворачивании вкладки', 3400);
+        }
       }
-      if (!document.hidden) engine.last = 0;
+      engine.setHidden(document.hidden);
     });
   }
 
   /* ── запуск ────────────────────────────────────────────── */
   function init() {
+    initGrainTexture();
     loadState();
     if (!WEBM.supported) {
       $('btnWebm').disabled = true;
@@ -1556,9 +1610,13 @@
     if (startCollapsed) {
       document.body.classList.add('panel-collapsed');
       $('panelOpen').hidden = false;
+      $('panelOpen').setAttribute('aria-expanded', 'false');
+      $('panelClose').setAttribute('aria-expanded', 'false');
       setInert($('panel'), true);
       setInert($('panelOpen'), false);
     } else {
+      $('panelOpen').setAttribute('aria-expanded', 'true');
+      $('panelClose').setAttribute('aria-expanded', 'true');
       setInert($('panel'), false);
       setInert($('panelOpen'), true);
     }

@@ -271,6 +271,7 @@
       let lum = ((0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255);
       if (e.media && e.media.invert) lum = 1 - lum;
       lum *= a;
+      if (lum <= 0.025) return 0;
       /* дыхание яркости + дрожь символов: статичный кадр всё равно живёт */
       const wave = 0.86 + 0.14 * Math.sin(e.t * 1.9 + cy * 0.22 + cx * 0.05);
       const v = lum * wave;
