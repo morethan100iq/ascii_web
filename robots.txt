@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://morethan100iq.github.io/ascii_web/sitemap.xml

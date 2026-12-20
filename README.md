@@ -104,3 +104,16 @@ PHILOSOPHY.md          алгоритмическая философия «Ти�
 - **Производительность**: сетка автоматически ограничивается 16 000 ячеек, пересобирается только при `resize` и смене плотности; DPR ограничен 1.5. Текущий FPS показан внизу. Если тормозит — поднимите «Крупность знаков» (больше px = меньше знаков) или уберите «Свечение».
 
 Настройки, «мои обои», избранное и недавние сохраняются в браузере; ссылка с полным состоянием открывает нужный вид сразу — удобно делиться.
+
+## Публикация в сеть
+
+Проект полностью статический — сервер и сборка не нужны. В репозитории уже подготовлены:
+
+- `favicon.svg`, `assets/icon-192.png`, `assets/icon-512.png`, `assets/apple-touch-icon.png` и `manifest.webmanifest` (PWA-установка).
+- `assets/og-image.png` (`1200×630`) + Open Graph / Twitter Card теги в `index.html`.
+- `404.html` + `css/404.css`, `robots.txt`, `sitemap.xml`, `.nojekyll`, `LICENSE` (MIT).
+- Заголовки безопасности (CSP, `nosniff`, `Referrer-Policy`, `Permissions-Policy`) и кэширования: `_headers` (Cloudflare Pages / Netlify) и `vercel.json` (Vercel).
+- Версионирование статики (`?v=1.1.0`) в `index.html` — при обновлениях достаточно увеличить номер версии.
+- `.github/workflows/pages.yml` — автопубликация на **GitHub Pages** (в настройках репозитория: *Settings → Pages → Source: GitHub Actions*).
+
+Если размещаете сайт на своём домене (не `https://morethan100iq.github.io/ascii_web/`), замените URL в `index.html` (`canonical`, `og:url`, `og:image`, `twitter:image`), `robots.txt` и `sitemap.xml`.
